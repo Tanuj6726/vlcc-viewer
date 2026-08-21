@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>VLCC Digital Twin — Interactive 3D Tanker Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink-950:#070d15;
+  --ink-900:#0d1826;
+  --ink-850:#101f30;
+  --ink-800:#16293d;
+  --ink-700:#1e3650;
+  --steel-500:#4a6b85;
+  --steel-400:#6d8ba3;
+  --mist-300:#b9cbda;
+  --mist-100:#e7eef4;
+  --brass-400:#c9a24a;
+  --brass-300:#dab968;
+  --signal-green:#3ecf8e;
+  --signal-red:#e8544a;
+  --chart-cyan:#5fd0d9;
+  --glass-bg: rgba(13,24,38,0.72);
+  --glass-border: rgba(201,162,74,0.22);
+  --radius:10px;
+}
+*{box-sizing:border-box;}
+html,body{
+  margin:0;padding:0;width:100%;height:100%;overflow:hidden;
+  background:var(--ink-950);
+  font-family:'Inter',sans-serif;
+  color:var(--mist-100);
+  -webkit-user-select:none;user-select:none;
+  overscroll-behavior:none;
+}
+.eyebrow{
+  font-family:'Oswald',sans-serif;
+  text-transform:uppercase;
+  letter-spacing:0.14em;
+  font-weight:500;
+  font-size:11px;
+  color:var(--brass-300);
+}
+.mono{font-family:'IBM Plex Mono',monospace;}
+
+/* ---------- CANVAS / APP ---------- */
+#app{position:fixed;inset:0;width:100%;height:100%;}
+#three-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+
+/* ---------- LOADING SCREEN ---------- */
+#loading-screen{
+  position:fixed;inset:0;z-index:200;
+  background:radial-gradient(ellipse at 50% 40%, #0e2138 0%, #060c14 75%);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  transition:opacity .7s ease, visibility .7s ease;
+}
+#loading-screen.hidden{opacity:0;visibility:hidden;pointer-events:none;}
+.loading-mark{
+  font-family:'Oswald',sans-serif;font-weight:600;font-size:13px;letter-spacing:0.3em;
+  color:var(--brass-300);margin-bottom:6px;text-transform:uppercase;
+}
+.loading-title{
+  font-family:'Oswald',sans-serif;font-weight:700;font-size:26px;letter-spacing:0.08em;
+  color:var(--mist-100);margin-bottom:28px;text-transform:uppercase;text-align:center;padding:0 20px;
+}
+.loading-bar-track{width:min(320px,70vw);height:3px;background:var(--ink-800);border-radius:2px;overflow:hidden;margin-bottom:16px;}
+.loading-bar-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--brass-400),var(--chart-cyan));transition:width .25s ease;}
+.loading-status{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--steel-400);letter-spacing:0.03em;height:16px;text-align:center;}
+
+/* ---------- TOP BAR ---------- */
+#topbar{
+  position:absolute;top:0;left:0;right:0;z-index:40;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 18px;
+  background:linear-gradient(to bottom, rgba(7,13,21,0.85) 0%, rgba(7,13,21,0) 100%);
+  pointer-events:none;
+}
+#topbar .brand{pointer-events:auto;display:flex;flex-direction:column;gap:1px;}
+#topbar .brand .name{font-family:'Oswald',sans-serif;font-weight:700;font-size:16px;letter-spacing:0.06em;color:var(--mist-100);}
+#topbar .brand .sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--steel-400);letter-spacing:0.05em;}
+#tabs{
+  pointer-events:auto;display:flex;gap:2px;background:var(--glass-bg);
+  border:1px solid var(--glass-border);border-radius:999px;padding:3px;backdrop-filter:blur(10px);
+}
+.tab-btn{
+  font-family:'Oswald',sans-serif;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+  font-weight:500;color:var(--steel-400);background:transparent;border:none;border-radius:999px;
+  padding:7px 12px;cursor:pointer;transition:all .2s ease;white-space:nowrap;
+}
+.tab-btn:hover{color:var(--mist-100);}
+.tab-btn.active{background:var(--brass-400);color:var(--ink-950);}
+
+/* ---------- CONTROL DOCK ---------- */
+#control-dock{
+  position:absolute;right:16px;top:70px;z-index:40;width:198px;
+  display:flex;flex-direction:column;gap:10px;
+  max-height:calc(100vh - 160px);overflow-y:auto;
+  scrollbar-width:none;
+}
+#control-dock::-webkit-scrollbar{display:none;}
+.dock-panel{
+  background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--radius);
+  backdrop-filter:blur(10px);padding:10px 10px 11px;
+}
+.dock-title{font-family:'Oswald',sans-serif;font-size:10px;letter-spacing:0.16em;color:var(--brass-300);
+  text-transform:uppercase;margin-bottom:8px;display:flex;align-items:center;gap:6px;}
+.dock-title::after{content:"";flex:1;height:1px;background:linear-gradient(to right,var(--glass-border),transparent);}
+.chip-row{display:flex;flex-wrap:wrap;gap:5px;}
+.chip{
+  font-family:'Inter',sans-serif;font-size:11px;font-weight:500;color:var(--mist-300);
+  background:rgba(22,41,61,0.7);border:1px solid var(--glass-border);border-radius:6px;
+  padding:6px 9px;cursor:pointer;transition:all .15s ease;flex:1 1 auto;text-align:center;min-width:56px;
+}
+.chip:hover{border-color:var(--brass-400);color:var(--mist-100);}
+.chip.active{background:var(--brass-400);color:var(--ink-950);border-color:var(--brass-400);font-weight:600;}
+.chip.sys{position:relative;}
+.chip.sys.active{color:var(--ink-950);}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;padding:5px 1px;}
+.toggle-row .lbl{font-size:12px;color:var(--mist-300);}
+.switch{width:34px;height:19px;border-radius:999px;background:var(--ink-800);border:1px solid var(--glass-border);
+  position:relative;cursor:pointer;flex-shrink:0;transition:background .2s;}
+.switch.on{background:var(--brass-400);}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
+  background:var(--mist-100);transition:left .2s;}
+.switch.on::after{left:17px;background:var(--ink-950);}
+#dock-collapse-btn{
+  position:absolute;right:16px;top:70px;z-index:41;width:34px;height:34px;border-radius:8px;
+  background:var(--glass-bg);border:1px solid var(--glass-border);backdrop-filter:blur(10px);
+  color:var(--brass-300);display:none;align-items:center;justify-content:center;cursor:pointer;font-size:16px;
+}
+
+/* ---------- INFO PANEL ---------- */
+#info-panel{
+  position:absolute;left:16px;bottom:16px;z-index:45;width:320px;max-width:calc(100vw - 32px);
+  max-height:min(58vh, 480px);
+  background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--radius);
+  backdrop-filter:blur(12px);padding:16px 16px 14px;
+  transform:translateY(12px);opacity:0;pointer-events:none;transition:all .28s cubic-bezier(.2,.8,.2,1);
+  overflow-y:auto;
+}
+#info-panel.show{transform:translateY(0);opacity:1;pointer-events:auto;}
+#info-panel .close-x{position:absolute;top:10px;right:12px;cursor:pointer;color:var(--steel-400);font-size:16px;line-height:1;padding:4px;}
+#info-panel .close-x:hover{color:var(--mist-100);}
+#info-panel .cat-tag{display:inline-block;font-family:'Oswald',sans-serif;font-size:9.5px;letter-spacing:0.14em;
+  text-transform:uppercase;color:var(--ink-950);background:var(--chart-cyan);padding:3px 7px;border-radius:4px;margin-bottom:8px;}
+#info-panel h3{font-family:'Oswald',sans-serif;font-size:17px;margin:0 0 2px;color:var(--mist-100);letter-spacing:0.02em;padding-right:16px;}
+#info-panel .loc{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--steel-400);margin-bottom:10px;}
+#info-panel .field-lbl{font-family:'Oswald',sans-serif;font-size:9.5px;letter-spacing:0.12em;color:var(--brass-300);
+  text-transform:uppercase;margin:10px 0 3px;}
+#info-panel .field-txt{font-size:12.5px;line-height:1.5;color:var(--mist-300);}
+#info-panel .tech-box{background:rgba(0,0,0,0.22);border-left:2px solid var(--chart-cyan);padding:8px 10px;
+  border-radius:0 6px 6px 0;font-family:'IBM Plex Mono',monospace;font-size:11px;line-height:1.55;color:var(--mist-300);}
+#info-panel .terms{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;}
+#info-panel .term{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--chart-cyan);
+  border:1px solid rgba(95,208,217,0.35);padding:2px 6px;border-radius:4px;}
+
+/* ---------- SYSTEMS / SPEC / ABOUT PANEL ---------- */
+#side-panel{
+  position:absolute;left:16px;top:70px;z-index:44;width:300px;max-width:calc(100vw - 32px);
+  max-height:calc(100vh - 100px);overflow-y:auto;
+  background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--radius);
+  backdrop-filter:blur(12px);padding:16px;
+  transform:translateX(-14px);opacity:0;pointer-events:none;transition:all .28s cubic-bezier(.2,.8,.2,1);
+}
+#side-panel.show{transform:translateX(0);opacity:1;pointer-events:auto;}
+#side-panel h2{font-family:'Oswald',sans-serif;font-size:16px;color:var(--mist-100);margin:0 0 4px;text-transform:uppercase;letter-spacing:0.03em;}
+#side-panel .sp-sub{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--steel-400);margin-bottom:12px;}
+#side-panel .spec-row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed rgba(201,162,74,0.15);font-size:12px;}
+#side-panel .spec-row .k{color:var(--steel-400);}
+#side-panel .spec-row .v{font-family:'IBM Plex Mono',monospace;color:var(--mist-100);font-weight:500;}
+#side-panel .note{margin-top:10px;font-size:10.5px;color:var(--steel-400);font-style:italic;line-height:1.5;}
+#side-panel p{font-size:12.5px;line-height:1.6;color:var(--mist-300);margin:0 0 10px;}
+#side-panel .sys-item{margin-bottom:10px;padding:9px 10px;border-radius:7px;background:rgba(0,0,0,0.18);border-left:3px solid var(--steel-500);}
+#side-panel .sys-item .st{font-family:'Oswald',sans-serif;font-size:12px;letter-spacing:0.04em;margin-bottom:3px;}
+#side-panel .sys-item .sd{font-size:11.5px;color:var(--mist-300);line-height:1.5;}
+
+/* ---------- LABELS ---------- */
+#labels-layer{position:absolute;inset:0;z-index:30;pointer-events:none;overflow:hidden;}
+.ship-label{
+  position:absolute;transform:translate(-50%,-100%);pointer-events:none;
+  font-family:'Oswald',sans-serif;font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;
+  color:var(--mist-100);background:rgba(7,13,21,0.55);border:1px solid var(--glass-border);
+  padding:3px 7px;border-radius:4px;white-space:nowrap;
+}
+.ship-label .leader{position:absolute;top:100%;left:50%;width:1px;background:var(--brass-400);opacity:0.75;}
+
+/* ---------- HINT / BOTTOM BAR ---------- */
+#hint-bar{
+  position:absolute;bottom:16px;right:16px;z-index:35;
+  font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--steel-400);
+  background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:8px;
+  padding:8px 12px;backdrop-filter:blur(10px);max-width:230px;text-align:right;line-height:1.6;
+}
+
+/* ---------- MARKERS (learn mode) ---------- */
+.marker-dot{
+  position:absolute;width:14px;height:14px;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;
+}
+.marker-dot .ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--chart-cyan);animation:pulse 2s infinite;}
+.marker-dot .core{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:var(--chart-cyan);}
+@keyframes pulse{0%{transform:scale(0.5);opacity:1;}100%{transform:scale(2.2);opacity:0;}}
+
+/* ---------- RETICLE (selection) handled in three.js sprite, no dom ---------- */
+
+::-webkit-scrollbar{width:6px;}
+::-webkit-scrollbar-thumb{background:var(--ink-700);border-radius:3px;}
+
+@media (max-width:720px){
+  #control-dock{width:168px;top:64px;max-height:calc(100vh - 180px);}
+  #tabs{display:none;}
+  #topbar .brand .sub{display:none;}
+  #info-panel{width:calc(100vw - 32px);bottom:12px;left:12px;max-height:46vh;}
+  #side-panel{width:calc(100vw - 32px);top:64px;left:12px;max-height:50vh;}
+  #hint-bar{display:none;}
+  .dock-panel{padding:8px 8px 9px;}
+  .chip{font-size:10px;padding:5px 6px;min-width:44px;}
+}
+</style>
+</head>
+<body>
+
+<div id="loading-screen">
+  <div class="loading-mark">◆ Maritime Digital Twin Systems ◆</div>
+  <div class="loading-title">Loading VLCC Digital Twin</div>
+  <div class="loading-bar-track"><div class="loading-bar-fill" id="loading-bar"></div></div>
+  <div class="loading-status mono" id="loading-status">Initializing vessel geometry…</div>
+</div>
+
+<div id="app">
+  <canvas id="three-canvas"></canvas>
+  <div id="labels-layer"></div>
+
+  <div id="topbar">
+    <div class="brand">
+      <div class="name">VLCC · Digital Twin</div>
+      <div class="sub mono">Class: Very Large Crude Carrier — Representative Hull</div>
+    </div>
+    <div id="tabs">
+      <button class="tab-btn active" data-tab="home">Viewer</button>
+      <button class="tab-btn" data-tab="ship-info">Ship Info</button>
+      <button class="tab-btn" data-tab="explore">Explore</button>
+      <button class="tab-btn" data-tab="systems">Systems</button>
+      <button class="tab-btn" data-tab="learn">Learn</button>
+      <button class="tab-btn" data-tab="about">About</button>
+    </div>
+  </div>
+
+  <button id="dock-collapse-btn">☰</button>
+
+  <div id="control-dock">
+    <div class="dock-panel">
+      <div class="dock-title">View</div>
+      <div class="chip-row" id="view-chips">
+        <div class="chip active" data-view="free">Free</div>
+        <div class="chip" data-view="top">Top</div>
+        <div class="chip" data-view="bow">Bow</div>
+        <div class="chip" data-view="stern">Stern</div>
+        <div class="chip" data-view="port">Port</div>
+        <div class="chip" data-view="starboard">Stbd</div>
+        <div class="chip" data-view="bridge">Bridge</div>
+        <div class="chip" data-view="cargo">Deck</div>
+      </div>
+      <div class="chip-row" style="margin-top:6px;">
+        <div class="chip" id="reset-view-btn">⟲ Reset</div>
+        <div class="chip" id="fit-view-btn">⤢ Fit Ship</div>
+      </div>
+    </div>
+
+    <div class="dock-panel">
+      <div class="dock-title">Mode</div>
+      <div class="chip-row" id="mode-chips">
+        <div class="chip active" data-mode="normal">Normal</div>
+        <div class="chip" data-mode="technical">Technical</div>
+        <div class="chip" data-mode="exploded">Exploded</div>
+        <div class="chip" data-mode="cutaway">Cutaway</div>
+      </div>
+    </div>
+
+    <div class="dock-panel">
+      <div class="dock-title">Systems</div>
+      <div class="chip-row" id="sys-chips">
+        <div class="chip sys" data-sys="cargo">Cargo</div>
+        <div class="chip sys" data-sys="ballast">Ballast</div>
+        <div class="chip sys" data-sys="fire">Fire</div>
+        <div class="chip sys" data-sys="inertgas">IG</div>
+        <div class="chip sys" data-sys="fuel">Fuel</div>
+        <div class="chip sys" data-sys="navigation">Nav</div>
+      </div>
+    </div>
+
+    <div class="dock-panel">
+      <div class="dock-title">Display</div>
+      <div class="toggle-row"><span class="lbl">Labels</span><div class="switch" id="toggle-labels"></div></div>
+      <div class="toggle-row"><span class="lbl">Learn markers</span><div class="switch" id="toggle-learn"></div></div>
+      <div class="toggle-row"><span class="lbl">Night</span><div class="switch" id="toggle-night"></div></div>
+    </div>
+  </div>
+
+  <div id="side-panel"></div>
+  <div id="info-panel">
+    <div class="close-x" id="info-close">✕</div>
+    <div id="info-content"></div>
+  </div>
+
+  <div id="hint-bar">Drag to rotate · Scroll / pinch to zoom · Right-drag to pan<br>Tap any highlighted part to inspect it</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module" src="./vlcc-app.js"></script>
+</body>
+</html>
